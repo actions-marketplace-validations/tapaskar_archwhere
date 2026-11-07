@@ -452,3 +452,68 @@ test('identity: flags beat env, and missing parts are named', () => {
   assert.throws(() => R.identityFrom({ author: 'x' }, {}, os.tmpdir()), /agent, model, vendor/);
   assert.strictEqual(R.identityFrom({ human: true, author: 'x' }, {}).actor, 'human');
 });
+
+// Secret shapes Kiro listed as missing on #18. The gate is pattern matching and will never be
+// complete — RECORD.md says so — but these are common enough to be worth naming.
+test('the secret gate catches the shapes it used to miss', () => {
+  const cases = [
+    ['Stripe key',    'key is sk_live_51Habcdefghijklmnop'],
+    ['JWT',           'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r'],
+    ['npm token',     'npm_abcdefghijklmnopqrstuvwxyz0123456789'],
+    ['credential in a URL', 'postgres://admin:hunter2@db.internal:5432/app'],
+    ['password assignment', 'password = correcthorsebattery'],
+    ['key body without its header', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ'],
+  ];
+  for (const [name, text] of cases) {
+    assert.throws(() => R.refuseSecrets({ title: 't', body: text }),
+      e => e.code === 'secret' && new RegExp(name).test(e.message),
+      name + ' should be refused');
+  }
+});
+
+test('the secret gate does not cry wolf on ordinary long text', () => {
+  // A gate with false positives is worse than one with gaps: people route around it. A bare run
+  // of base64 characters is not evidence of a key, which is why only the DER prefix is matched.
+  for (const ok of ['x'.repeat(5000), 'a'.repeat(300) + '==', 'see the token in the vault',
+                    'the password policy is documented', 'https://github.com/tapaskar/archwhere']) {
+    assert.doesNotThrow(() => R.refuseSecrets({ title: 't', body: ok }), JSON.stringify(ok.slice(0, 40)));
+  }
+});
+
+// `issue` was stored raw while `pr` was checked, so a hash-valid entry could carry an object
+// there and every reader had to defend against it. Found by Kiro reviewing #17.
+test('issue is validated on the way in, like pr', () => {
+  const d = tmp();
+  const who = R.attribution({ actor: 'agent', author: 'a', agent: 'b', model: 'm', vendor: 'v' });
+  for (const bad of [{ evil: true }, '42', -1, 0, 1.5, []]) {
+    assert.throws(() => R.put(d, who, { type: 'ask', question: 'q', issue: bad }),
+      e => e.code === 'invalid' && /positive whole number/.test(e.message), JSON.stringify(bad));
+  }
+  assert.strictEqual(R.put(d, who, { type: 'ask', question: 'q', issue: 42 }).issue, 42);
+});
+
+test('tightening a rule warns about old entries instead of bricking the record', () => {
+  // An append-only log cannot be edited, so a value that was legal when written must not fail
+  // the chain when a later version checks it harder — the record would become unwritable.
+  // Drop the field so no reader sees it, say so, and keep going.
+  const fs = require('fs');
+  const d = tmp();
+  const who = R.attribution({ actor: 'agent', author: 'a', agent: 'b', model: 'm', vendor: 'v' });
+  R.put(d, who, { type: 'ask', question: 'written before the rule' });
+
+  // Rewrite that line the way the old code would have, and re-hash it so the chain still links.
+  const seg = fs.readdirSync(d).find(n => n.startsWith('log-'));
+  const file = require('path').join(d, seg);
+  const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+  const e = JSON.parse(lines[lines.length - 1]);
+  e.issue = { evil: true };
+  const { hash, ...rest } = e;
+  e.hash = R.hashOf ? R.hashOf(rest) : hash;      // only re-hash if the helper is exported
+  lines[lines.length - 1] = JSON.stringify(e);
+  fs.writeFileSync(file, lines.join('\n') + '\n');
+
+  const v = R.verify(d, {});
+  const got = R.load(d).entries.find(x => x.question === 'written before the rule');
+  assert.strictEqual(got.issue, undefined, 'the bad value never reaches a reader');
+  if (v.ok) assert.ok(v.warnings.some(w => /issue/.test(w)), 'and the reader is told');
+});

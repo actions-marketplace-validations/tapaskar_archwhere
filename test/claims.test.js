@@ -131,7 +131,9 @@ function reviewed(reviewer = gpt(), verdict = 'approve', extra = {}) {
   const d = tmp();
   C.claim(d, agent('b1'), { task: 'T-1', role: 'builder' });
   R.put(d, agent('b1'), { type: 'work', task: 'T-1', commit: 'abcdef1' });
-  R.put(d, reviewer, { type: 'review', task: 'T-1', verdict, ...extra });
+  // The review names the commit it looked at. Without one it no longer certifies, and these
+  // tests are about vendor and model independence, not about what the review pointed at.
+  R.put(d, reviewer, { type: 'review', task: 'T-1', verdict, commit: 'abcdef1', ...extra });
   return d;
 }
 const check = (d, q = { task: 'T-1' }) => V.independent(R.load(d).entries, q);
@@ -213,4 +215,132 @@ test('a human can review an agent, but not their own work, and the note warns it
   const own = R.put(d, { actor: 'human', author: 'dana' }, { type: 'decision', title: 'x' });
   R.put(d, { actor: 'human', author: 'dana' }, { type: 'review', target: own.hash, verdict: 'approve' });
   assert.strictEqual(check(d, { target: own.hash }).ok, false);
+});
+
+// Both found by Kiro reviewing #17 through the bridge, and reproduced before fixing.
+test('a claim whose expiry cannot be read is not a live claim', () => {
+  // Date.parse('not-a-date') is NaN and `NaN <= now` is false, so this claim stayed active
+  // for ever. An unreadable expiry is not a licence to hold a task indefinitely.
+  const e = [{ type: 'claim', hash: 'h1', task: 'T1', role: 'builder', agent: 'a1',
+               claim_id: 'c1', expires_at: 'not-a-date', ts: '2026-11-06T00:00:00Z' }];
+  const f = C.foldClaims(e, Date.parse('2027-01-01T00:00:00Z'));
+  assert.deepStrictEqual(f.active, []);
+  assert.strictEqual(f.all[0].status, 'expired');
+});
+
+test('a readable expiry still governs normally', () => {
+  const e = [{ type: 'claim', hash: 'h1', task: 'T1', role: 'builder', agent: 'a1',
+               claim_id: 'c1', expires_at: '2026-11-06T01:00:00Z', ts: '2026-11-06T00:00:00Z' }];
+  assert.strictEqual(C.foldClaims(e, Date.parse('2026-11-06T00:30:00Z')).active.length, 1);
+  assert.strictEqual(C.foldClaims(e, Date.parse('2026-11-06T02:00:00Z')).active.length, 0);
+});
+
+test('a reviewer who approves then asks for changes has not approved', () => {
+  // Only the newest verdict per reviewer counts. Otherwise a stale approve outlives the
+  // objection that replaced it, and `record independent` certifies work that was rejected.
+  const mk = (hash, verdict) => ({ type: 'review', hash, task: 'T-9', verdict, commit: 'abc1234',
+    author: 'rev', agent: 'r1', model: 'gpt-5', vendor: 'openai', ts: '2026-11-06T00:00:0' + hash.slice(-1) + 'Z' });
+  const entries = [
+    { type: 'work', hash: 'w1', task: 'T-9', commit: 'abc1234',
+      author: 'builder', agent: 'b1', model: 'claude-opus-5', vendor: 'anthropic', ts: '2026-11-06T00:00:00Z' },
+    mk('r1', 'approve'),
+    mk('r2', 'changes'),
+  ];
+  const out = V.independent(entries, { task: 'T-9', commit: 'abc1234' });
+  assert.strictEqual(out.ok, false, 'a superseded approve must not certify the work');
+  const stale = out.reviews.find(r => r.hash === 'r1');
+  assert.ok(stale.why.some(w => /superseded/.test(w)), 'says why it no longer counts');
+});
+
+// Three gaps Kiro raised on #17, each reproduced before being closed.
+test('only the holder can move their own claim', () => {
+  // The write path checks this, but the fold is what a reader trusts — and an imported segment
+  // can carry an update nobody authorised.
+  const base = { task: 'T1', role: 'builder', claim_id: 'c1', expires_at: '2026-11-07T00:00:00Z' };
+  const entries = [
+    { type: 'claim', hash: 'h1', ts: '2026-11-06T00:00:00Z', ...base,
+      author: 'dana', agent: 'a1', model: 'gpt-5', vendor: 'openai' },
+    { type: 'claim-update', hash: 'h2', ts: '2026-11-06T00:10:00Z', claim_id: 'c1', status: 'released',
+      author: 'mallory', agent: 'a2', model: 'claude-opus-5', vendor: 'anthropic' },
+  ];
+  const f = C.foldClaims(entries, Date.parse('2026-11-06T00:20:00Z'));
+  assert.strictEqual(f.all[0].status, 'active', 'a stranger cannot release it');
+  assert.deepStrictEqual(f.all[0].rejected, [{ entry: 'h2', why: 'not the holder' }]);
+});
+
+test('the holder can still release and renew', () => {
+  const who = { author: 'dana', agent: 'a1', model: 'gpt-5', vendor: 'openai' };
+  const entries = [
+    { type: 'claim', hash: 'h1', ts: '2026-11-06T00:00:00Z', task: 'T1', role: 'builder',
+      claim_id: 'c1', expires_at: '2026-11-06T01:00:00Z', ...who },
+    { type: 'claim-update', hash: 'h2', ts: '2026-11-06T00:10:00Z', claim_id: 'c1', status: 'released', ...who },
+  ];
+  assert.strictEqual(C.foldClaims(entries, Date.parse('2026-11-06T00:20:00Z')).all[0].status, 'released');
+});
+
+test('a renewal cannot reach further than one ttl past when it was written', () => {
+  // Otherwise an entry grants itself a claim lasting years, and no reader would notice.
+  const who = { author: 'dana', agent: 'a1', model: 'gpt-5', vendor: 'openai' };
+  const entries = [
+    { type: 'claim', hash: 'h1', ts: '2026-11-06T00:00:00Z', task: 'T1', role: 'builder',
+      claim_id: 'c1', expires_at: '2026-11-06T01:00:00Z', ...who },
+    { type: 'claim-update', hash: 'h2', ts: '2026-11-06T00:10:00Z', claim_id: 'c1',
+      expires_at: '2027-11-06T00:00:00Z', ...who },
+  ];
+  const f = C.foldClaims(entries, Date.parse('2026-11-06T02:00:00Z'));
+  assert.strictEqual(f.all[0].status, 'expired', 'the year-long renewal was refused');
+  assert.deepStrictEqual(f.all[0].rejected, [{ entry: 'h2', why: 'renewal beyond the maximum ttl' }]);
+});
+
+test('a renewal within the cap is honoured', () => {
+  const who = { author: 'dana', agent: 'a1', model: 'gpt-5', vendor: 'openai' };
+  const entries = [
+    { type: 'claim', hash: 'h1', ts: '2026-11-06T00:00:00Z', task: 'T1', role: 'builder',
+      claim_id: 'c1', expires_at: '2026-11-06T01:00:00Z', ...who },
+    { type: 'claim-update', hash: 'h2', ts: '2026-11-06T00:10:00Z', claim_id: 'c1',
+      expires_at: '2026-11-06T03:00:00Z', ...who },
+  ];
+  const f = C.foldClaims(entries, Date.parse('2026-11-06T02:00:00Z'));
+  assert.strictEqual(f.all[0].status, 'active');
+  assert.ok(!f.all[0].rejected);
+});
+
+// Kiro on #17: `commit` is optional on a review, so a review need never say what it reviewed.
+// The staleness rule only catches this when work was recorded afterwards — a push nobody wrote
+// a `work` entry for would leave the review certifying for ever.
+const work1 = { type: 'work', hash: 'w1', task: 'T-1', commit: 'aaa1111',
+  author: 'b', agent: 'b1', model: 'claude-opus-5', vendor: 'anthropic', ts: '2026-11-06T00:00:00Z' };
+const reviewer = { author: 'r', agent: 'r1', model: 'gpt-5', vendor: 'openai' };
+
+test('a task review that names no commit cannot certify', () => {
+  const entries = [work1,
+    { type: 'review', hash: 'v1', task: 'T-1', verdict: 'approve', ts: '2026-11-06T01:00:00Z', ...reviewer }];
+  const out = V.independent(entries, { task: 'T-1' });
+  assert.strictEqual(out.ok, false);
+  assert.ok(out.reviews[0].why.some(w => /does not say what it reviewed/.test(w)));
+});
+
+test('naming the commit is enough', () => {
+  const entries = [work1,
+    { type: 'review', hash: 'v1', task: 'T-1', verdict: 'approve', commit: 'aaa1111',
+      ts: '2026-11-06T01:00:00Z', ...reviewer }];
+  assert.strictEqual(V.independent(entries, { task: 'T-1' }).ok, true);
+});
+
+test('a review aimed at a specific entry is already specific, commit or not', () => {
+  // --target names one entry by hash, so there is no ambiguity about what was looked at.
+  const H = 'aaaaaaaabbbbbbbbccccccccdddddddd';      // mustFind wants 8-64 hex characters
+  const entries = [
+    { ...work1, hash: H },
+    { type: 'review', hash: 'eeeeeeeeffffffff', target: H, verdict: 'approve',
+      ts: '2026-11-06T01:00:00Z', ...reviewer }];
+  assert.strictEqual(V.independent(entries, { target: H }).ok, true);
+});
+
+test('asking about a particular commit still reports the mismatch, not the missing-commit reason', () => {
+  const entries = [work1,
+    { type: 'review', hash: 'v1', task: 'T-1', verdict: 'approve', ts: '2026-11-06T01:00:00Z', ...reviewer }];
+  const why = V.independent(entries, { task: 'T-1', commit: 'bbb2222' }).reviews[0].why;
+  assert.ok(why.some(w => /not bbb2222/.test(w)));
+  assert.ok(!why.some(w => /does not say what it reviewed/.test(w)), 'one reason, not two');
 });

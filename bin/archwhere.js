@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const W = require('../lib/where');
+const Guard = require('../lib/guard');
 
 const USAGE = `
 archwhere — which architecture component does this change touch?
@@ -13,6 +14,9 @@ archwhere — which architecture component does this change touch?
   archwhere [map] [--base REF] [--format text|md|mermaid|html]   map a diff
   archwhere doc  [--out ARCHITECTURE.md]                         full map doc
   archwhere check [--fix]                                        model sanity (CI-friendly); --fix adopts unmapped files
+  archwhere collide --refs a,b,c [--base main] [--json]              which branches in flight will fight each other
+  archwhere check --base REF [--labels a,b]                      also compare with REF: a weakened map, or security changes
+                                                                 without the owner-review label, fail (labels: env ARCHWHERE_PR_LABELS)
   archwhere heat [--days 30]                                     change heat per component from git history
   archwhere ir   [--out arch/build]                              Archify IR diagrams
   archwhere mission [--port 4610]                                mission-control UI
@@ -93,10 +97,39 @@ function main() {
     }
     for (const [fid, f] of Object.entries(arch.flows || {})) {
       for (const s of f.steps || []) {
-        if (!arch.components[s.from] || !arch.components[s.to]) errors.push(`flow ${fid}: unknown component in step`);
+        for (const end of [s.from, s.to]) if (!arch.components[end]) errors.push(`flow ${fid}: step names "${end}", which is not a component`);
         if (!s.label) errors.push(`flow ${fid}: step needs a label`);
       }
     }
+    for (const [i, lane] of (Array.isArray(arch.lanes) ? arch.lanes : []).entries()) {
+      for (const id of lane) if (!arch.components[id]) errors.push(`lane ${i + 1}: "${id}" is not a component`);
+    }
+    for (const [id, c] of Object.entries(arch.components)) {
+      for (const w of Array.isArray(c.watch) ? c.watch : []) {
+        try { new RegExp(w.pattern, 'i'); } catch { errors.push(`${id}: watch pattern "${w.pattern}" is not a valid regex`); }
+      }
+    }
+    const notes = [];
+    if (tracked.length) {
+      const { undeclaredDeps } = require('../lib/infer');
+      for (const d of undeclaredDeps(root, arch, tracked)) {
+        notes.push(`${d.from} imports ${d.to} (${d.count}×), but its deps don't declare it`);
+      }
+    }
+    const base = arg(args, '--base');
+    if (base) {
+      try {
+        const g = Guard.runGuard(root, base, archPath);
+        const labelArg = arg(args, '--labels');
+        const labels = Guard.parseLabels(labelArg !== null ? labelArg : process.env.ARCHWHERE_PR_LABELS);
+        const failures = Guard.gateFailures(g, labels);
+        const need = `add the "${Guard.REVIEW_LABEL}" label once the owner has looked`;
+        if (labels) for (const f of failures) errors.push(`${f} — ${need}`);
+        else for (const f of failures) notes.push(`${f} — a PR will need the "${Guard.REVIEW_LABEL}" label`);
+        if (!failures.length) for (const w of g.weakenings) notes.push(`weakens the map, accepted by the ${Guard.REVIEW_LABEL} label: ${w.message.replace(/\*\*|\`/g, '')}`);
+      } catch (e) { errors.push(`cannot compare with ${base}: ${e.message}`); }
+    }
+    for (const n of notes) console.error('! ' + n);
     if (errors.length) {
       for (const e of errors) console.error('✗ ' + e);
       if (tracked.length) {
@@ -115,6 +148,46 @@ function main() {
       process.exit(1);
     }
     console.log(`✓ model ok: ${Object.keys(arch.components).length} components, ${Object.keys(arch.flows || {}).length} flows, every tracked file mapped`);
+    return;
+  }
+
+  if (cmd === 'collide') {
+    const CO = require('../lib/collide');
+    const base = arg(args, '--base') || 'main';
+    const refs = (arg(args, '--refs') || '').split(',').map(r => r.trim()).filter(Boolean);
+    if (!refs.length) {
+      console.error('collide needs --refs a,b,c (branch names), optionally --base main');
+      process.exit(2);
+    }
+    let m;
+    try { m = CO.matrix(root, arch, refs, { base }); }
+    catch (e) { console.error(e.message); process.exit(2); }
+    if (args.includes('--json')) { console.log(JSON.stringify(m, null, 2)); return; }
+
+    const short = r => r.replace(/^(origin|refs\/heads)\//, '');
+    console.log('against ' + base + ':');
+    for (const v of m.vsBase) {
+      console.log('  ' + (v.clean ? '\u2713 ' : '\u2717 ') + short(v.ref)
+        + (v.clean ? ' clean' : '  conflicts in ' + (v.components.join(', ') || v.files.join(', '))));
+    }
+    if (m.stale.length) {
+      console.log('\n' + m.stale.map(short).join(', ') + ' ' + (m.stale.length > 1 ? 'are' : 'is')
+        + ' behind ' + base + '. Rebase first: until then they appear to collide with every'
+        + '\ncurrent branch, which says nothing about those branches.');
+    }
+    const real = m.pairs.filter(p => p.overlap.length);
+    console.log('\nagainst each other:' + (real.length ? '' : ' no branch changes a file another one changes'));
+    for (const p of real) {
+      console.log('  \u2717 ' + short(p.a) + '  \u00d7  ' + short(p.b)
+        + (p.clean ? '  (same files, merges cleanly for now)' : ''));
+      if (p.overlapComponents.length) console.log('      components: ' + p.overlapComponents.join(', '));
+      console.log('      both change: ' + p.overlap.join(', '));
+    }
+    console.log('\nmerge order (least entangled first):');
+    for (const o of m.order) {
+      console.log('  ' + short(o.ref) + (o.collides ? '  (collides with ' + o.collides + ')' : '  (collides with nothing)'));
+    }
+    if (real.length || m.stale.length) process.exit(1);
     return;
   }
 
@@ -150,11 +223,15 @@ function main() {
     return;
   }
   const res = W.mapFiles(arch, W.changedFiles(root, base));
-  const flags = W.collectFlags(arch, root, base, res.byComponent);
+  // With a base, flags come from both models: editing the map can't hide this very change.
+  let guard = null;
+  if (base) { try { guard = Guard.runGuard(root, base, archPath); } catch { /* no merge base: head model only */ } }
+  const flags = guard ? guard.flags : W.collectFlags(arch, root, base, res.byComponent);
+  const loud = guard ? guard.weakenings.map(w => 'weakens the map: ' + w.message) : [];
   if (format === 'mermaid') process.stdout.write(W.mermaid(arch, [...res.byComponent.keys()]) + '\n');
-  else if (format === 'md') process.stdout.write(W.renderMd(arch, res, flags) + '\n');
-  else if (format === 'html') process.stdout.write(W.renderHtml(arch, res, flags, { base }) + '\n');
-  else process.stdout.write(W.renderText(arch, res, flags) + '\n');
+  else if (format === 'md') process.stdout.write(W.renderMd(arch, res, flags, guard) + '\n');
+  else if (format === 'html') process.stdout.write(W.renderHtml(arch, res, [...loud, ...flags], { base }) + '\n');
+  else process.stdout.write(W.renderText(arch, res, [...loud, ...flags]) + '\n');
 }
 
 function bridge(root, args) {

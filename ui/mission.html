@@ -15,6 +15,22 @@
   .lens button { font-size:12.5px; padding:5px 13px; border-radius:7px; color:#C0BCBA; background:none; border:0; cursor:pointer; }
   .lens button.on { background:#F7B32B; color:#1F2433; font-weight:700; }
   .wrap { display:flex; gap:14px; padding:14px 20px; align-items:flex-start; }
+  /* System flow and the Record are reference, consulted rarely and expensive to draw: drawers,
+     loaded on open, not tabs that replace the map. */
+  /* Work state: counts per column, derived on every read. A chip says how it is known —
+     proved (chain or signature), declared (an agent said so), observed (GitHub). */
+  .work { display:grid; gap:6px; grid-template-columns:repeat(6,minmax(0,1fr)); margin-bottom:14px; }
+  @media (max-width:760px){ .work { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+  .work .col { background:#fff; border:1px solid #E3E3DE; border-radius:7px; padding:6px 8px; }
+  .work .cn { font-size:9.5px; letter-spacing:.07em; text-transform:uppercase; color:#8a8f9b; display:block; }
+  .work .cv { font-size:18px; font-weight:600; color:#1F2433; }
+  .work .cw { font-size:10px; color:#8a8f9b; }
+  .work .cw b { font-weight:600; }
+  .worknote { font-size:11px; color:#8a8f9b; margin-bottom:10px; }
+  .drawer { border-top:1px solid #E3E3DE; margin-top:14px; padding-top:10px; }
+  .drawer summary { cursor:pointer; font-size:12.5px; font-weight:600; color:#1F2433; }
+  .drawer summary:focus-visible { outline:2px solid #1F6F6B; outline-offset:2px; }
+  .drawer #systemflow, .drawer #recordview { display:block; margin-top:10px; }
   /* rail */
   #rail { width:330px; flex-shrink:0; background:#fff; border:1px solid #DDD; border-radius:12px; padding:12px; max-height:calc(100vh - 100px); overflow:auto; }
   #rail h2 { font-size:12px; letter-spacing:1px; color:#8A8A8A; margin-bottom:8px; }
@@ -25,33 +41,36 @@
   .comp { font-size:10px; border-radius:7px; padding:1px 7px; color:#fff; background:#595959; }
   .num { color:#2F4AC0; font-weight:600; font-size:11px; } .cc { font-size:10.5px; color:#6b7180; }
   .mbtn { background:#0F7A5C; color:#fff; font-size:11px; border-radius:7px; padding:3px 10px; font-weight:700; border:0; cursor:pointer; }
-  .mbtn.confirm { background:#C2410C; }
+  .mbtn.confirm, .mbtn.zoned { background:#C2410C; }
+  .why { margin-top:5px; font-size:10.5px; line-height:1.4; color:#595f6e; }
+  .why .over { color:#8a6d3b; } .why .age { color:#8A8A8A; }
+  .refused { font-size:11px; font-weight:600; color:#B42318; margin-top:4px; }
+  .refused:empty { display:none; }
+  .hidden-prs { font-size:11px; color:#8a6d3b; background:#FDF6E8; border-radius:7px; padding:6px 8px; margin-bottom:8px; }
   /* map */
   #map { flex:1; background:#fff; border:1px solid #DDD; border-radius:12px; padding:18px 18px 10px; overflow:auto; }
   .lane { border:1.5px dashed #C9C9C4; border-radius:10px; position:relative; margin:14px 0 26px; padding:22px 14px 18px; display:flex; gap:14px; flex-wrap:wrap; }
   .lane > b { position:absolute; top:-9px; left:14px; background:#fff; padding:0 8px; font-size:10.5px; color:#8A8A8A; letter-spacing:1px; }
   .node { position:relative; width:172px; min-height:64px; border-radius:9px; border:1.6px solid; background:#fff; padding:7px 10px; cursor:pointer; }
   .node .t { font-size:12.5px; font-weight:600; } .node .s { font-size:10px; color:#6b7180; display:block; }
-  .node .m { font-size:10.5px; color:#595f6e; margin-top:4px; line-height:1.45; display:none; }
-  body[data-lens="runtime"] .node .m { display:block; }
+  .node .m { font-size:10.5px; color:#595f6e; margin-top:4px; line-height:1.45; }
   .k-product { border-color:#0F7A5C; background:#EFF8F3; } .k-core { border-color:#2F4AC0; background:#EEF2FB; }
   .k-security { border-color:#C2410C; background:#FBEEE9; } .k-feature { border-color:#B45309; background:#FDF6E8; }
   .k-infra { border-color:#595959; background:#F1F1F1; } .k-ops, .k-docs { border-color:#9a9a96; background:#F7F7F5; }
   .node.sel { box-shadow:0 0 0 4px #F7B32B; }
-  .badge { position:absolute; top:-10px; right:-8px; background:#1F2433; color:#fff; font-size:10px; border-radius:10px; padding:1px 7px; border:2px solid #fff; display:none; }
-  .alert { position:absolute; top:-10px; left:8px; font-size:9.5px; color:#fff; font-weight:700; border-radius:8px; padding:1px 7px; border:2px solid #fff; display:none; }
-  body[data-lens="changes"] .badge, body[data-lens="changes"] .alert { display:block; }
+  .badge { position:absolute; top:-10px; right:-8px; background:#1F2433; color:#fff; font-size:10px; border-radius:10px; padding:1px 7px; border:2px solid #fff; }
+  .alert { position:absolute; top:-10px; left:8px; font-size:9.5px; color:#fff; font-weight:700; border-radius:8px; padding:1px 7px; border:2px solid #fff; }
   .a-security { background:#C2410C; } .a-blocked { background:#B45309; }
-  body[data-lens="runtime"] .node { border-color:#C9C9C4 !important; background:#fff !important; }
-  body[data-lens="heat"] .node .m { display:block; }
-  body[data-lens="heat"] .node { border-color:#C9C9C4 !important; background:var(--heat, #fff) !important; }
+  body[data-metric="heat"] .node { border-color:#C9C9C4 !important; background:var(--heat, #fff) !important; }
   #heatnote { font-size:11.5px; color:#8A8A8A; margin:4px 2px 8px; display:none; }
-  body[data-lens="heat"] #heatnote { display:block; }
+  body[data-metric="heat"] #heatnote { display:block; }
   .h-ok { box-shadow:0 0 0 4px rgba(18,161,80,.18) !important; border-color:#12A150 !important; }
   .h-warn { box-shadow:0 0 0 4px rgba(232,162,0,.25) !important; border-color:#E8A200 !important; }
   .h-bad { box-shadow:0 0 0 5px rgba(215,38,61,.28) !important; border-color:#D7263D !important; }
+  /* Not knowing has to look different from being well: dashed and dimmed, never green. */
+  .h-unknown { border-style:dashed !important; border-color:#9AA0AC !important; opacity:.7; }
   #rtnote { font-size:11.5px; color:#8A8A8A; margin:4px 2px 8px; display:none; }
-  body[data-lens="runtime"] #rtnote { display:block; }
+  body[data-metric="health"] #rtnote { display:block; }
   /* panel */
   #panel { width:420px; flex-shrink:0; background:#fff; border:1px solid #DDD; border-radius:12px; display:flex; flex-direction:column; max-height:calc(100vh - 100px); }
   .phead { padding:12px 16px; border-bottom:1px solid #EEE; }
@@ -77,14 +96,32 @@
   .cdet .chip { display:inline-block; border:1px solid #D5D5CF; border-radius:10px; padding:1px 8px; margin:2px 3px 0 0; cursor:pointer; font-size:11px; }
   .cdet .chip:hover { border-color:#1F2433; }
   .cdet .st-ok { color:#1E7A46; } .cdet .st-warn { color:#A86400; } .cdet .st-bad { color:#B42318; }
+  /* What the record says about this component. Everything in it is written by agents with
+     self-declared identity, so it is rendered as escaped text and labelled declared. */
+  .rec { border:1.3px solid #E3E3DE; border-radius:8px; padding:10px 12px; font-size:12px; margin-bottom:10px; background:#fff; }
+  .rec h4 { margin:8px 0 3px; font-size:10.5px; letter-spacing:.06em; text-transform:uppercase; color:#6b7180; }
+  .rec .prov { font-size:10.5px; color:#8a8f9b; margin-top:8px; border-top:1px solid #F0EFEB; padding-top:6px; }
+  .rec .item { border-left:2px solid #E3E3DE; padding:2px 0 2px 8px; margin:6px 0; }
+  .rec .item.corrected { border-left-color:#C9C9C4; opacity:.75; }
+  .rec .t { font-weight:600; color:#1F2433; }
+  .rec .by { font-size:10.5px; color:#8a8f9b; }
+  .rec .by .decl { border:1px solid #D5D5CF; border-radius:8px; padding:0 5px; margin-left:4px; }
+  .rec .fix { font-size:11px; color:#595f6e; margin-top:3px; padding-left:8px; border-left:2px solid #CFE3D8; }
+  .rec .none { color:#8a8f9b; }
+  .rec .bad { color:#B42318; }
+  .dec { margin-top:10px; border-top:1px solid #F0EFEB; padding-top:8px; }
+  .dec textarea { width:100%; border:1px solid #E3E3DE; border-radius:6px; padding:6px 8px; font:inherit; font-size:12px; resize:vertical; }
+  .dec input { width:100%; border:1px solid #E3E3DE; border-radius:6px; padding:5px 8px; font:inherit; font-size:12px; margin-bottom:5px; }
+  .dec .row { display:flex; align-items:center; gap:8px; margin-top:6px; }
+  .dec button { background:#1F2433; color:#FFF7EE; border:0; border-radius:6px; padding:5px 12px; font:inherit; font-size:12px; cursor:pointer; }
+  .dec button:disabled { opacity:.5; cursor:default; }
+  .dec .msg { font-size:11px; }
+  .dec .msg.err { color:#B42318; }
+  .dec .msg.ok { color:#1E7A46; }
   .ghost { background:none; border:0; color:#2F4AC0; font-size:11.5px; cursor:pointer; padding:0; }
   a { color:#2F4AC0; }
   #systemflow { display:none; }
-  body[data-lens="flow"] #systemflow { display:block; }
-  body[data-lens="flow"] #lanes { display:none; }
   #recordview { display:none; padding:14px 18px; font-size:13px; }
-  body[data-lens="record"] #recordview { display:block; }
-  body[data-lens="record"] #lanes { display:none; }
   #recordview .rec { border-bottom:1px solid #E4E4DF; padding:7px 0; }
   #recordview .who { color:#6b7180; font-size:12px; }
   #systemflow h3 { font-size:13px; margin:0 0 6px; }
@@ -95,22 +132,24 @@
   #systemflow .dg { overflow:auto; margin-top:8px; }
   #systemflow .dg svg { max-width:100%; height:auto; }
   #systemflow pre { white-space:pre-wrap; font-size:11px; }
-</style></head><body data-lens="changes">
+</style></head><body data-metric="health">
 <header>
   <h1><span id="htitle">mission control</span><a class="brand" href="https://github.com/tapaskar/archwhere" target="_blank" rel="noopener noreferrer">archwhere</a></h1>
-  <div class="lens">
-    <button data-l="structure">Structure</button>
-    <button data-l="changes" class="on">Changes 💬</button>
-    <button data-l="heat">Heat 🔥</button>
-    <button data-l="runtime">Runtime ●</button>
-    <button data-l="flow">System flow</button>
-    <button data-l="record">Record</button>
+  <div class="lens" role="group" aria-label="What the cards show">
+    <button data-m="health" class="on" aria-pressed="true">Health</button>
+    <button data-m="heat" aria-pressed="false">Heat</button>
   </div>
   <span id="meta">loading…</span>
 </header>
 <div class="wrap">
   <div id="rail"><h2>NEEDS YOUR ATTENTION</h2><div id="railbody">loading…</div></div>
-  <div id="map"><div id="rtnote"></div><div id="heatnote"></div><div id="lanes"></div><div id="systemflow"></div><div id="recordview"></div></div>
+  <div id="map">
+    <div id="rtnote"></div><div id="heatnote"></div>
+    <div id="work" class="work"></div><div id="worknote" class="worknote"></div>
+    <div id="lanes"></div>
+    <details id="dflow" class="drawer"><summary>System flow</summary><div id="systemflow"></div></details>
+    <details id="drecord" class="drawer"><summary>Record</summary><div id="recordview"></div></details>
+  </div>
   <div id="panel">
     <div class="phead"><div class="crumb" id="pcrumb">Select a component or a rail item</div><div class="title" id="ptitle">—</div></div>
     <div id="plist"></div>
@@ -129,16 +168,42 @@ let MODEL = null, STATE = null, RUNTIME = null;
 let sel = { component: null, thread: null, pr: null, mode: null }; // mode: 'list' | 'issue' | 'pr' | 'new'
 const KINDC = { security: '#C2410C', product: '#0F7A5C', core: '#2F4AC0', feature: '#B45309', infra: '#595959', ops: '#7E3FA0', docs: '#8A8A8A' };
 
-async function j(url, opts) { const r = await fetch(url, opts); const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || r.status); return d; }
+// Everything from GitHub or the model goes through this before innerHTML: anyone can title a PR on a public repo.
+const esc = x => String(x == null ? '' : x).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
-function lens() { return document.body.dataset.lens; }
+async function j(url, opts) {
+  const o = opts && opts.body ? { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } } : opts;
+  const r = await fetch(url, o);
+  const d = await r.json();
+  if (!r.ok || d.error) throw Object.assign(new Error(d.error || r.status), { data: d });
+  return d;
+}
+
+/** What the cards are showing: live health, or change heat. Kept on the body so CSS can read it. */
+function metric() { return document.body.dataset.metric; }
+
 document.querySelectorAll('.lens button').forEach(b => b.onclick = () => {
-  document.querySelectorAll('.lens button').forEach(x => x.classList.toggle('on', x === b));
-  document.body.dataset.lens = b.dataset.l;
-  if (b.dataset.l === 'runtime') refreshRuntime();
-  if (b.dataset.l === 'heat') refreshHeat();
-  if (b.dataset.l === 'record') showRecord().catch(e => { $('#recordview').textContent = 'Could not read the record: ' + e.message; });
-  if (b.dataset.l === 'flow') showSystemFlow().catch(e => { $('#systemflow').textContent = 'Could not load the system flow: ' + e.message; });
+  document.querySelectorAll('.lens button').forEach(x => {
+    const on = x === b;
+    x.classList.toggle('on', on);
+    x.setAttribute('aria-pressed', String(on));
+  });
+  document.body.dataset.metric = b.dataset.m;
+  if (b.dataset.m === 'health') refreshRuntime();
+  if (b.dataset.m === 'heat') refreshHeat();
+});
+
+// Both drawers hold something costly to build, so each is fetched the first time it is opened
+// and then left alone. Mermaid in particular is only loaded if the system flow is ever wanted.
+$('#drecord').addEventListener('toggle', function () {
+  if (!this.open || this.dataset.loaded) return;
+  this.dataset.loaded = '1';
+  showRecord().catch(e => { $('#recordview').textContent = 'Could not read the record: ' + e.message; });
+});
+$('#dflow').addEventListener('toggle', function () {
+  if (!this.open || this.dataset.loaded) return;
+  this.dataset.loaded = '1';
+  showSystemFlow().catch(e => { $('#systemflow').textContent = 'Could not load the system flow: ' + e.message; });
 });
 
 // ---- Record lens: read-only. Record text comes from agents, so it only ever goes in as textContent.
@@ -230,13 +295,13 @@ function renderMap() {
   const box = $('#lanes'); box.innerHTML = '';
   (MODEL.lanes.length ? MODEL.lanes : [Object.keys(MODEL.components)]).forEach((lane, i) => {
     const el = document.createElement('div'); el.className = 'lane';
-    el.innerHTML = '<b>' + laneTitle(i) + '</b>';
+    el.innerHTML = '<b>' + esc(laneTitle(i)) + '</b>';
     for (const id of lane) {
       const c = MODEL.components[id]; if (!c) continue;
       const n = document.createElement('div');
       n.className = 'node k-' + c.kind; n.id = 'n-' + id;
-      const prov = c.provider ? '<span class="s" style="color:#8a6d3b">' + c.provider + '</span>' : '';
-      n.innerHTML = '<span class="t">' + c.name + '</span><span class="s">' + (c.sublabel || c.kind) + '</span>' + prov
+      const prov = c.provider ? '<span class="s" style="color:#8a6d3b">' + esc(c.provider) + '</span>' : '';
+      n.innerHTML = '<span class="t">' + esc(c.name) + '</span><span class="s">' + esc(c.sublabel || c.kind) + '</span>' + prov
         + '<span class="m"></span><span class="badge"></span><span class="alert"></span>';
       n.onclick = () => selectComponent(id);
       el.appendChild(n);
@@ -261,27 +326,87 @@ function renderBadges() {
   }
 }
 
+// Why an item sits here, and how old it is. Overlaps name the other open PRs on the same ground.
+function railWhy(it) {
+  const age = it.ageDays == null ? '' : 'opened ' + (it.ageDays ? it.ageDays + 'd ago' : 'today')
+    + (it.idleDays == null ? '' : ' · ' + (it.idleDays ? 'idle ' + it.idleDays + 'd' : 'active today'));
+  const over = (it.overlaps || []).slice(0, 3).map(o => 'overlaps PR #' + o.number
+    + (o.components.length ? ' on ' + o.components.join(', ') : '') + (o.files.length ? ' (' + o.files.length + ' shared file' + (o.files.length === 1 ? '' : 's') + ')' : ''));
+  return '<div class="why"><div>' + (it.reasons || []).map(esc).join(' · ') + '</div>'
+    + over.map(r => '<div class="over">' + esc(r) + '</div>').join('')
+    + (age ? '<div class="age">' + esc(age) + '</div>' : '') + '</div>';
+}
+
+// The server rechecks everything against GitHub at the click, pinned to the commit shown here.
+async function mergeFrom(it, mb, securityReasons) {
+  let confirmSecurity;
+  if (securityReasons) {
+    const typed = prompt('PR #' + it.number + ' needs an extra look:\n\n- ' + securityReasons.join('\n- ') + '\n\nType the PR number to merge it.');
+    if (typed === null) return;
+    if (typed.trim() !== String(it.number)) { mb.textContent = 'not confirmed'; return; }
+    confirmSecurity = it.number;
+  }
+  mb.disabled = true; mb.textContent = 'rechecking…';
+  try {
+    await j('/api/merge', { method: 'POST', body: JSON.stringify({ number: it.number, sha: it.sha, confirmSecurity }) });
+    mb.textContent = 'merged ✓';
+    refreshState();
+  } catch (err) {
+    const d = err.data || {};
+    if (d.code === 'confirm' && !securityReasons) { mb.disabled = false; return mergeFrom(it, mb, d.reasons); }
+    mb.textContent = 'not merged'; mb.title = String(err.message);
+    const box = mb.closest('.item').querySelector('.refused');
+    box.textContent = 'Not merged: ' + err.message;
+  }
+}
+
 function railItem(it, sec) {
   const d = document.createElement('div');
   d.className = 'item'; d.style.borderLeftColor = { security: '#C2410C', blocked: '#B45309', attention: '#2F4AC0', mergeable: '#0F7A5C' }[sec];
-  const comps = it.components.map(c => '<span class="comp" style="background:' + (KINDC[(MODEL.components[c] || {}).kind] || '#595959') + '">' + c + '</span>').join('');
-  const merge = sec === 'mergeable' ? '<button class="mbtn" data-pr="' + it.number + '">Merge</button>' : '';
-  d.innerHTML = it.title + '<div class="meta">' + comps + '<span class="num">' + (it.kind === 'pr' ? 'PR ' : '') + '#' + it.number + '</span>'
-    + '<span class="cc">💬 ' + (it.comments || 0) + '</span>' + merge + '</div>';
+  const comps = it.components.map(c => '<span class="comp" style="background:' + (KINDC[(MODEL.components[c] || {}).kind] || '#595959') + '">' + esc(c) + '</span>').join('');
+  const zoned = sec === 'security' && it.kind === 'pr' && it.canMerge;
+  const merge = sec === 'mergeable' ? '<button class="mbtn" data-pr="' + esc(it.number) + '">Merge</button>'
+    : zoned ? '<button class="mbtn zoned" data-pr="' + esc(it.number) + '">Merge…</button>' : '';
+  d.innerHTML = esc(it.title) + '<div class="meta">' + comps + '<span class="num">' + (it.kind === 'pr' ? 'PR ' : '') + '#' + esc(it.number) + '</span>'
+    + '<span class="cc">💬 ' + esc(it.comments || 0) + '</span>' + merge + '</div>' + railWhy(it) + '<div class="refused"></div>';
   d.onclick = e => { if (e.target.classList.contains('mbtn')) return; openItem(it); };
   const mb = d.querySelector('.mbtn');
   if (mb) mb.onclick = async e => {
     e.stopPropagation();
-    if (!mb.classList.contains('confirm')) { mb.classList.add('confirm'); mb.textContent = 'Confirm merge'; setTimeout(() => { mb.classList.remove('confirm'); mb.textContent = 'Merge'; }, 4000); return; }
-    mb.disabled = true; mb.textContent = 'merging…';
-    try { await j('/api/merge', { method: 'POST', body: JSON.stringify({ number: it.number }) }); mb.textContent = 'merged ✓'; refreshState(); }
-    catch (err) { mb.textContent = 'failed'; mb.title = String(err); }
+    if (zoned) return mergeFrom(it, mb, it.reasons);
+    if (!mb.classList.contains('confirm')) { mb.classList.add('confirm'); mb.textContent = 'Confirm merge'; setTimeout(() => { if (!mb.disabled) { mb.classList.remove('confirm'); mb.textContent = 'Merge'; } }, 4000); return; }
+    return mergeFrom(it, mb);
   };
   return d;
 }
 
+/**
+ * Components the runtime says are failing, above the GitHub sections.
+ * The rail was label-driven only, so a dead service could not rank beside a blocked thread —
+ * the thing that made a crash loop invisible on a board that was otherwise working.
+ */
+function railRuntime(rb) {
+  const att = (RUNTIME && RUNTIME.available && RUNTIME.attention) || [];
+  if (!att.length) return;
+  const h = document.createElement('div'); h.className = 'sect'; h.style.color = '#B42318';
+  h.textContent = '🔺 FAILING NOW';
+  rb.appendChild(h);
+  for (const a of att) {
+    const d = document.createElement('div');
+    d.className = 'item';
+    d.style.borderLeftColor = { bad: '#B42318', warn: '#A86400', unknown: '#8a8f9b' }[a.status] || '#8a8f9b';
+    const name = (MODEL.components[a.id] || {}).name || a.id;
+    d.innerHTML = '<b>' + esc(name) + '</b> <span class="cc">' + esc(a.status) + '</span>'
+      + '<div class="meta">' + esc(a.why || '') + '</div>'
+      + (a.deploy && a.deploy.ref ? '<div class="meta">deployed ' + esc(a.deploy.ref) + '</div>' : '');
+    d.onclick = () => selectComponent(a.id);
+    rb.appendChild(d);
+  }
+}
+
 function renderRail() {
   const rb = $('#railbody'); rb.innerHTML = '';
+  railRuntime(rb);
   const SECT = { security: '🔴 SECURITY', blocked: '🟠 BLOCKED — needs your decision', attention: '🔵 PRs NEEDING ATTENTION', mergeable: '🟢 READY TO MERGE' };
   const COL = { security: '#C2410C', blocked: '#B45309', attention: '#2F4AC0', mergeable: '#0F7A5C' };
   for (const sec of ['security', 'blocked', 'attention', 'mergeable']) {
@@ -291,13 +416,17 @@ function renderRail() {
     for (const it of items) rb.appendChild(railItem(it, sec));
   }
   if (!rb.children.length) rb.textContent = 'Nothing needs you. Rare — enjoy it.';
+  if (STATE.hiddenPrs) {
+    const more = document.createElement('div'); more.className = 'hidden-prs';
+    more.textContent = STATE.hiddenPrs + ' more open PR(s) not analysed: only the newest 20 are read. Check them on GitHub.';
+    rb.prepend(more);
+  }
 }
 
 // Details card for a component: what it is, its files, what it uses and what uses it, owner-review
 // zones, live health (Runtime lens data) and the flows that pass through it. All from the model.
 function componentDetails(id) {
   const c = MODEL.components[id];
-  const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
   const name = d => (MODEL.components[d] ? MODEL.components[d].name : d);
   const usedBy = Object.keys(MODEL.components).filter(k => (MODEL.components[k].deps || []).includes(id));
   const flows = Object.entries(MODEL.flows || {}).filter(([, f]) => JSON.stringify(f.steps || f).includes('"' + id + '"'));
@@ -306,15 +435,102 @@ function componentDetails(id) {
   const el = document.createElement('div'); el.className = 'cdet';
   el.innerHTML = '<div>' + esc(c.description || '') + '</div>'
     + (c.provider ? '<h4>Provider</h4>' + esc(c.provider) : '')
-    + '<h4>Health</h4>' + (r ? '<span class="st-' + esc(r.status) + '">● ' + esc(r.status) + '</span> · ' + esc((r.lines || []).join(' · '))
+    + '<h4>Health</h4>' + (r ? '<span class="st-' + esc(r.status) + '">● ' + esc(r.status) + '</span> · ' + esc(runtimeLine(r))
         : '<span class="cc">' + (RUNTIME && !RUNTIME.available ? 'runtime unavailable (' + esc(RUNTIME.reason) + ')' : 'no runtime signal for this component') + '</span>')
     + '<h4>Uses</h4>' + chips(c.deps || [])
     + '<h4>Used by</h4>' + chips(usedBy)
     + '<h4>Flows through it</h4>' + (flows.length ? flows.map(([k, f]) => esc(f.name || f.title || k)).join(' · ') : '<span class="cc">none</span>')
     + '<h4>Files</h4>' + (c.paths || []).map(g => '<code>' + esc(g) + '</code>').join(' ')
-    + ((c.watch || []).length ? '<h4>Owner-review zones</h4>' + c.watch.map(g => '<code>' + esc(g) + '</code>').join(' ') : '');
+    + ((c.watch || []).length ? '<h4>Owner-review zones</h4>' + c.watch.map(g => '<code title="' + esc(g.note) + '">' + esc(g.pattern || g) + '</code>').join(' ') : '');
   el.querySelectorAll('.chip').forEach(ch => { ch.onclick = () => selectComponent(ch.dataset.c); });
   return el;
+}
+
+/**
+ * What the record says about this component. Record text is written by agents with self-declared
+ * identity, so every value goes in as escaped text and every entry carries who declared it.
+ */
+function recordPanel(d) {
+  const el = document.createElement('div'); el.className = 'rec';
+  const by = x => '<span class="by">' + esc([x.author, x.agent, x.model, x.vendor].filter(Boolean).join(' · '))
+    + (x.declared ? '<span class="decl">declared</span>' : '') + '</span>';
+
+  if (!d.ok) {
+    el.innerHTML = '<h4>Record</h4><span class="bad">' + esc(d.reason || 'nothing shown') + '</span>'
+      + (d.problems && d.problems.length ? '<div class="by">' + d.problems.map(esc).join('<br>') + '</div>' : '');
+    if (d.provenance) el.innerHTML += '<div class="prov">' + esc(d.provenance.note || '') + '</div>';
+    return el;
+  }
+
+  let h = '<h4>Spec</h4>';
+  h += d.specs.length
+    ? d.specs.map(sp => '<div class="item"><span class="t">' + esc(sp.name) + '</span> '
+        + '<span class="by">v' + esc(sp.version) + ' · ' + esc(String(sp.sha256 || '').slice(0, 12)) + '</span>'
+        + (sp.forked ? ' <span class="bad">forked in ' + esc(sp.forked.length) + ' clones</span>' : '')
+        + '<div>' + by(sp) + '</div></div>').join('')
+    : '<span class="none">' + esc(d.specsEmpty || 'none') + '</span>';
+
+  h += '<h4>Findings</h4>';
+  h += d.findings.length
+    ? d.findings.map(f => '<div class="item' + (f.corrected ? ' corrected' : '') + '">'
+        + '<span class="t">' + esc(f.title) + '</span>'
+        + (f.corrected ? ' <span class="by">corrected</span>' : '')
+        + '<div>' + by(f) + '</div>'
+        + f.corrections.map(c => '<div class="fix">' + esc(c.body) + '<div>' + by(c) + '</div></div>').join('')
+        + '</div>').join('')
+    : '<span class="none">no findings in this record</span>';
+
+  h += '<div class="prov">' + esc(d.provenance.from) + ' · ' + esc(d.provenance.segments)
+     + ' segment(s) · ' + esc(d.provenance.note) + '</div>';
+  el.innerHTML = h;
+  el.appendChild(decisionForm(d.component));
+  return el;
+}
+
+/**
+ * Write a decision to the record. Deliberately plain: the user types it.
+ * Nothing is pre-filled from the thread — comments come from anyone, and a decision carrying
+ * text someone else wrote, under the token holder's name, is not a decision they made.
+ */
+function decisionForm(component) {
+  const box = document.createElement('div'); box.className = 'dec';
+  const h = document.createElement('h4'); h.textContent = 'Record a decision';
+  const title = document.createElement('input');
+  title.placeholder = 'What was decided'; title.setAttribute('aria-label', 'Decision');
+  const body = document.createElement('textarea');
+  body.rows = 2; body.placeholder = 'Why, in your own words'; body.setAttribute('aria-label', 'Reason');
+  const row = document.createElement('div'); row.className = 'row';
+  const go = document.createElement('button'); go.type = 'button'; go.textContent = 'Record';
+  const msg = document.createElement('span'); msg.className = 'msg';
+  row.append(go, msg);
+  box.append(h, title, body, row);
+
+  go.onclick = async () => {
+    if (!title.value.trim()) { msg.className = 'msg err'; msg.textContent = 'a decision needs a title'; return; }
+    go.disabled = true; msg.className = 'msg'; msg.textContent = 'writing…';
+    try {
+      const r = await j('/api/decision', { method: 'POST',
+        body: JSON.stringify({ component, title: title.value, body: body.value }) });
+      msg.className = 'msg ok';
+      msg.textContent = 'recorded as ' + String(r.hash).slice(0, 12) + ' by ' + r.author;
+      title.value = ''; body.value = '';
+      showComponentRecord(component, $('#plist'));
+    } catch (e) {
+      // The text stays in the box. There is no write-anyway.
+      msg.className = 'msg err';
+      msg.textContent = String(e.message || 'not written') + ' — nothing was written';
+    } finally { go.disabled = false; }
+  };
+  return box;
+}
+
+/** Fetched per component, after the panel is on screen, so a missing record never blocks it. */
+async function showComponentRecord(id, list) {
+  try {
+    const d = await j('/api/component-record?component=' + encodeURIComponent(id));
+    if (sel.component !== id) return;                 // the user moved on while this was in flight
+    list.appendChild(recordPanel(d));
+  } catch (_) { /* no record here: the rest of the panel still stands */ }
 }
 
 function selectComponent(id) {
@@ -326,16 +542,17 @@ function selectComponent(id) {
   const list = $('#plist'); list.style.display = 'block'; $('#thread').style.display = 'none';
   list.innerHTML = '';
   list.appendChild(componentDetails(id));
+  showComponentRecord(id, list);
   const threads = STATE ? STATE.threads.filter(t => t.components.includes(id)) : [];
   const prs = STATE ? STATE.prs.filter(p => p.components.includes(id)) : [];
   for (const t of threads) {
     const r = document.createElement('div'); r.className = 'trow';
-    r.innerHTML = '💬 <b>#' + t.number + '</b> ' + t.title + ' <span class="cc">· ' + t.comments + ' replies</span>';
+    r.innerHTML = '💬 <b>#' + esc(t.number) + '</b> ' + esc(t.title) + ' <span class="cc">· ' + esc(t.comments) + ' replies</span>';
     r.onclick = () => openIssue(t.number); list.appendChild(r);
   }
   for (const p of prs) {
     const r = document.createElement('div'); r.className = 'trow';
-    r.innerHTML = '⇄ <b>PR #' + p.number + '</b> ' + p.title + ' <span class="cc">· checks ' + (p.checkRuns ? '' : '') + (p.draft ? 'draft' : '') + '</span>';
+    r.innerHTML = '⇄ <b>PR #' + esc(p.number) + '</b> ' + esc(p.title) + (p.draft ? ' <span class="cc">· draft</span>' : '');
     r.onclick = () => openItem({ kind: 'pr', ...p }); list.appendChild(r);
   }
   const nb = document.createElement('button'); nb.className = 'ghost'; nb.textContent = '+ New thread on ' + c.name;
@@ -385,12 +602,11 @@ async function openIssue(number, opts = {}) {
   if (opts.keep && sig === threadSig) return;
   threadSig = sig;
   if (!opts.keep) {
-    $('#pcrumb').innerHTML = 'Thread · <a href="' + t.url + '" target="_blank">#' + number + ' on GitHub</a>';
+    $('#pcrumb').innerHTML = 'Thread · <a href="' + esc(t.url) + '" target="_blank" rel="noopener">#' + esc(number) + ' on GitHub</a>';
     $('#ptitle').textContent = t.title;
   }
   $('#plist').style.display = 'none';
   const th = $('#thread'); th.style.display = 'flex'; th.innerHTML = '';
-  const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
   const add = (user, at, body, mine, agent) => {
     const m = document.createElement('div'); m.className = 'msg ' + (mine && !agent ? 'me' : 'them');
     m.innerHTML = '<div class="who"><b>' + esc(user) + '</b>' + (agent ? '<span class="agent">' + esc(agent) + '</span>' : '')
@@ -409,8 +625,8 @@ async function openItem(it) {
   if (sel.component) document.querySelectorAll('.node').forEach(n => n.classList.toggle('sel', n.id === 'n-' + sel.component));
   await openIssue(it.number); // a PR's conversation is its issue thread (await: it sets the crumb too)
   sel.mode = 'pr';
-  $('#pcrumb').innerHTML = 'Pull request · <a href="' + (it.url || it.html_url || '#') + '" target="_blank">PR #' + it.number + '</a>'
-    + (it.branch ? ' · ' + it.branch : '');
+  $('#pcrumb').innerHTML = 'Pull request · <a href="' + esc(it.url || it.html_url || '#') + '" target="_blank" rel="noopener">PR #' + esc(it.number) + '</a>'
+    + (it.branch ? ' · ' + esc(it.branch) : '');
 }
 
 $('#csend').onclick = async () => {
@@ -438,16 +654,76 @@ async function refreshState() {
   } catch (e) { $('#meta').textContent = 'state error: ' + e.message; }
 }
 
+/** Errors always with their denominator, then the deploy: "red, and deployed 3 h ago" is a diagnosis. */
+function runtimeLine(r) {
+  const bits = [];
+  for (const f of r.failures || []) {
+    bits.push(f.name + (f.count != null ? ' ' + f.count.toLocaleString('en-GB') : '')
+      + (f.window ? '/' + f.window : ''));
+  }
+  if (r.rate) bits.push('errors ' + r.rate);
+  for (const l of r.lines || []) bits.push(l);
+  if (r.deploy && r.deploy.ref) bits.push('deployed ' + r.deploy.ref + (r.deploy.at ? ' ' + ago(r.deploy.at) : ''));
+  return bits.join(' · ');
+}
+
+/** "3 h ago" from an ISO stamp; the empty string when it is unparseable. */
+function ago(iso) {
+  const t = Date.parse(iso); if (!Number.isFinite(t)) return '';
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (m < 60) return m + ' min ago';
+  const h = Math.round(m / 60);
+  return h < 48 ? h + ' h ago' : Math.round(h / 24) + ' d ago';
+}
+
+/**
+ * Counts per column, with the strongest way each is known. The word matters: "declared" means an
+ * agent said so about itself, and the board must never let that read as something that was checked.
+ */
+async function refreshWork() {
+  try {
+    const d = await j('/api/work-state');
+    const box = $('#work'); box.innerHTML = '';
+    const LABEL = { proposed: 'Proposed', claimed: 'Claimed', 'in-pr': 'In PR',
+                    reviewed: 'Reviewed', 'signed-off': 'Signed off', merged: 'Merged' };
+    const RANK = { proved: 3, observed: 2, declared: 1 };
+    for (const col of d.columns) {
+      const n = d.counts[col] || 0;
+      // The strongest evidence behind any card in this column, so the word is not a guess.
+      let best = null;
+      for (const c of d.cards) {
+        const h = c.column === col && c.how && c.how[col];
+        if (h && (!best || RANK[h] > RANK[best])) best = h;
+      }
+      const el = document.createElement('div'); el.className = 'col';
+      el.innerHTML = '<span class="cn">' + esc(LABEL[col] || col) + '</span>'
+        + '<span class="cv">' + esc(n) + '</span>'
+        + '<span class="cw">' + (n && best ? '<b>' + esc(best) + '</b>' : '&nbsp;') + '</span>';
+      box.appendChild(el);
+    }
+    const stale = d.cards.filter(c => c.stale).length;
+    $('#worknote').textContent = [
+      d.note || '',
+      stale ? stale + ' card(s) on a commit nothing in the record covers' : '',
+    ].filter(Boolean).join(' · ');
+  } catch (e) { $('#worknote').textContent = 'work state unavailable: ' + e.message; }
+}
+
 async function refreshRuntime() {
   try {
     RUNTIME = await j('/api/runtime');
+    if (STATE) renderRail();                 // a failure belongs in the rail as soon as it is read
     $('#rtnote').textContent = RUNTIME.available ? 'runtime from obs · refreshed ' + new Date().toLocaleTimeString() : 'Runtime unavailable: ' + RUNTIME.reason;
     for (const id of Object.keys(MODEL.components)) {
       const n = $('#n-' + id); if (!n) continue;
       n.classList.remove('h-ok', 'h-warn', 'h-bad');
       const r = RUNTIME.available && RUNTIME.components && RUNTIME.components[id];
-      n.querySelector('.m').textContent = r ? (r.lines || []).join(' · ') : '';
-      if (r && r.status && r.status !== 'off') n.classList.add({ ok: 'h-ok', warn: 'h-warn', bad: 'h-bad' }[r.status] || 'h-ok');
+      n.classList.remove('h-unknown');
+      // No fallback to h-ok: an unrecognised or missing status is unknown, not healthy.
+      // Falling through to green here is how a dead service looked fine for hours.
+      const cls = r && { ok: 'h-ok', warn: 'h-warn', bad: 'h-bad', unknown: 'h-unknown' }[r.status];
+      n.classList.add(cls || 'h-unknown');
+      n.querySelector('.m').textContent = r ? runtimeLine(r) : 'no signal';
     }
   } catch (e) { $('#rtnote').textContent = 'runtime error: ' + e.message; }
 }
@@ -484,12 +760,13 @@ async function refreshHeat() {
   renderAsk();
   await refreshState();
   refreshRuntime(); // load health once so component details can show it
+  refreshWork();
   setInterval(refreshState, 30000);
   // Keep the open conversation live: new and edited replies show without re-opening the thread.
   setInterval(() => {
     if (sel.thread && (sel.mode === 'issue' || sel.mode === 'pr') && !document.hidden) openIssue(sel.thread, { keep: true }).catch(() => {});
   }, 10000);
-  setInterval(() => { if (lens() === 'runtime') refreshRuntime(); }, 30000);
+  setInterval(() => { if (metric() === 'health') refreshRuntime(); }, 30000);
 })();
 </script>
 </body></html>

@@ -9,9 +9,9 @@ becomes the place you **talk to your agents**.
 
 ![mission control](https://raw.githubusercontent.com/tapaskar/archwhere/main/docs/img/mission.png)
 
-*Mission control on a fictional product: the attention rail (security → blocked →
-needs-attention → ready-to-merge), the component map with live badges, and a
-thread pinned to a component — answered by a coding agent, with its PR.*
+*Mission control on Meridian, the fictional product in `examples/`: failing components
+at the top of the attention rail, the work strip, and the map graded by live health.
+One surface — no tabs. The health figures come from an example runtime endpoint.*
 
 Zero dependencies. One JSON file. Works with Claude, or any agent that can see GitHub.
 
@@ -51,6 +51,7 @@ npx archwhere doc --out ARCHITECTURE.md
 npx archwhere mission            # the UI at http://localhost:4610
 npx archwhere mcp                # MCP server on stdio; read-only unless --write
 npx archwhere record verify      # check the shared record's hash chain
+npx archwhere collide --refs a,b # which branches in flight will fight each other
 ```
 
 ## The map heals itself
@@ -114,6 +115,30 @@ flowchart LR
   class docs docs
 ```
 
+## A PR can't quietly review itself out
+
+The map decides what gets reviewed, and a PR can edit the map. So with `enforce: true`,
+archwhere reads the model from the base commit and compares. The PR fails, and its comment says why, when it:
+
+| The PR | Example |
+|---|---|
+| removes or reclassifies a security component | `"kind": "security"` becomes `"feature"` in the PR that edits `core/auth/` |
+| removes or rewrites a `watch` pattern | `session\|token\|rbac` becomes `session` |
+| moves a file out of a zone with a glob | `web-app` gains `core/auth/session.js`, and the longest match wins |
+| moves the model file | `arch/architecture.json` is replaced by a looser `architecture.json` |
+| changes a security component or fires a `watch` pattern, with no `owner-review` label | judged by the base model too, so reclassifying doesn't help |
+| edits a workflow or `CODEOWNERS` with no `owner-review` label | these decide whether the check runs |
+
+Adding the `owner-review` label reruns the check and lets it pass. A weakening stays in the comment.
+Create the label once with `gh label create owner-review`; `init` doesn't create it.
+Run `archwhere check --base origin/main` locally for the same report without failing on the label.
+
+**What this doesn't do.** A label records that someone looked; it isn't an approval, and anyone with
+triage access can add one. A `pull_request` workflow also runs from the PR's own merge commit, so a PR
+can rewrite the workflow itself. Mission control flags that from outside CI, but only GitHub can stop
+it. For real enforcement, turn on branch protection: make this job a required check, require a review,
+and put `arch/` and `.github/` in `CODEOWNERS`.
+
 ## Talk to your agents on the diagram
 
 `npx archwhere mission` serves a local UI where the map is the conversation surface:
@@ -122,15 +147,84 @@ flowchart LR
   PRs ready to merge (the Merge button uses *your* token; agents never merge).
 - **Click any component → open a thread.** Threads are GitHub issues labelled
   `component:<id>` (auto-created). Your agent answers; the reply appears on the map.
-- **Six lenses** — Structure / Changes / Heat / Runtime / System flow / Record.
-  **Heat** colours components by git churn over the last 30 days — where your
-  agents are actually spending effort. **Runtime** colours them by live health
-  from any endpoint you point `RUNTIME_URL` at, returning
-  `{"components": {"<id>": {"status": "ok|warn|bad", "lines": ["…"]}}}`.
+- **One surface, no tabs.** The rail, the map and the thread are all on screen at
+  once. Open PRs, alerts and each component's live health show together, so
+  "this one is red *and* has an open PR" is a glance, not two clicks.
+- **Health or Heat**, as a toggle over the same cards. **Health** comes from any
+  endpoint you point `RUNTIME_URL` at (see below); a component that reports
+  nothing reads `unknown` — dashed and dimmed, never green. **Heat** colours by
+  git churn over the last 30 days: where your agents are actually spending effort.
+- **Two drawers** under the map, for the things you consult rather than watch.
   **System flow** draws the Mermaid system map, with components that have an open
-  PR highlighted, and every process flow in your model as a sequence diagram.
-  It fetches Mermaid 11 from jsDelivr when opened, pinned by hash.
-  **Record** shows, read-only, whether the [shared record](docs/RECORD.md) verifies, active claims and the latest entries.
+  PR highlighted, and every process flow in your model as a sequence diagram; it
+  fetches Mermaid 11 from jsDelivr the first time you open it, pinned by hash.
+  **Record** shows, read-only, whether the [shared record](docs/RECORD.md)
+  verifies, active claims and the latest entries.
+
+### The runtime contract
+
+Point `RUNTIME_URL` at anything that answers this shape. It is deliberately dumb,
+so you can satisfy it from Prometheus, Datadog, pm2 or a shell script, and
+archwhere never learns to speak a vendor's API.
+
+```json
+{"components": {"<id>": {
+  "status": "ok|warn|bad|unknown",
+  "deploy": {"at": "2026-11-06T07:00:00Z", "ref": "PR #221"},
+  "signals": {"traffic": {"value": 1840, "unit": "req/h"},
+              "errors":  {"value": 212, "of": 1840},
+              "latency": {"p99_ms": 4800}},
+  "failures": [{"name": "restarts", "count": 24522, "window": "9h", "severity": "bad"}],
+  "lines": ["pm2 online", "up 9 h"],
+  "links": [{"label": "errors", "url": "https://obs.example/errors"}]
+}}}
+```
+
+Only `status` is required, and the older `{status, lines}` shape still works. Two
+rules are enforced rather than suggested:
+
+- **Errors need `of`.** A count with no denominator is not a signal: 212 failures
+  out of 300 is an outage, 212 out of two million is noise. A count without a
+  denominator is shown, never graded.
+- **Unknown is not ok.** A component reporting a status archwhere does not
+  recognise, or whose reading is over two minutes old, renders as `unknown` —
+  dashed and dimmed, never green. Silence looking like health is how a dead
+  service goes unnoticed.
+
+Grading lives in one tested place (`lib/signals.js`): the worst of the stated
+status, the error rate against traffic, and any declared failure severity. Bands
+are per component, so a chatty service and a quiet one are not held to one number.
+
+### Collisions: what GitHub does not tell you
+
+GitHub computes a pull request against its base. When several agents work at once
+the expensive conflict is pull request against pull request, and nothing reports
+it until the second merge.
+
+```bash
+npx archwhere collide --refs feat/a,feat/b,fix/c --base main
+```
+
+```
+against main:
+  ✗ feat/a  conflicts in docs, mission
+  ✓ fix/c clean
+
+against each other:
+  ✗ feat/a  ×  feat/b
+      components: docs
+      both change: CHANGELOG.md, README.md
+
+merge order (least entangled first):
+  fix/c  (collides with nothing)
+```
+
+`git merge-tree` merges in memory: no working tree, no network, no GitHub API, so
+it is cheap enough to run on every page load. Conflicts are reported in
+**components**, not only paths. A branch behind base conflicts with every branch
+that is current, which says nothing about those two — so the matrix reports file
+overlap since base beside the merge result, names the stale branches, and ranks
+the merge order on genuine overlap only.
 
 ### Bring your own coding agent
 
@@ -175,12 +269,12 @@ It runs on your machine, polls the repo for new issues and comments that mention
 CLI once per mention in a read-only checkout, and posts the answer back as a comment:
 
 ```bash
-# once: install the read-only Kiro agent (fs_read only, no shell, no writes, no MCP)
+# once: install the read-only Kiro agent (reads the working directory only, no shell, no writes, no MCP)
 mkdir -p ~/.kiro/agents && cp node_modules/archwhere/examples/kiro/archwhere-readonly.json ~/.kiro/agents/
 
 git clone --depth 1 https://github.com/you/repo ~/ro/repo   # a separate checkout just for reading
 npx archwhere bridge --repo you/repo --mention @kiro --cwd ~/ro/repo \
-  --cmd "kiro-cli chat --no-interactive --agent archwhere-readonly --trust-tools=fs_read"
+  --cmd "kiro-cli chat --no-interactive --agent archwhere-readonly"
 ```
 
 | Flag | Default | |
@@ -205,8 +299,12 @@ answer" note when the agent fails or times out.
   answered, and neither are the bridge's own replies (it spots them by the header). On a public repo
   this matters: anyone can comment, and the comment becomes the agent's prompt.
 - **Read-only.** Point `--cwd` at a separate checkout that nothing deploys from, and give the agent
-  read-only tools: the `archwhere-readonly` Kiro agent above exposes only `fs_read`, and
-  `--trust-tools=fs_read` pre-approves only that tool.
+  read-only tools: the `archwhere-readonly` Kiro agent above exposes only `read`, limited to
+  the working directory.
+- **Don't pre-approve the tool.** In `kiro-cli` 2.28, listing a tool in `allowedTools` or passing
+  `--trust-tools` skips its path limits, so the agent could read any file your user can, including
+  secrets elsewhere on the machine. Leave `allowedTools` empty: reads inside `allowedPaths` still go
+  through, and in `--no-interactive` mode anything else is refused. Check this on your own version.
 - **Never trust all tools.** The bridge refuses to start if `--cmd` contains `-a` or
   `--trust-all-tools`.
 - **No shell.** The command is split once and run with `execFile` and an argument array. The thread
@@ -217,7 +315,7 @@ answer" note when the agent fails or times out.
 ## Give your agents the map over MCP
 
 ```bash
-claude mcp add --transport stdio archwhere -- npx -y github:tapaskar/archwhere mcp
+claude mcp add --transport stdio archwhere -- npx -y archwhere mcp
 ```
 
 `archwhere mcp` serves the map, what a file or diff touches, the attention rail, threads and the record to any MCP
@@ -324,6 +422,24 @@ archwhere is open source (MIT) and also puts the work on an architecture map.
 
 From stranger to agent-replies-on-the-map in under twenty minutes — the full
 funnel, stage by stage: [docs/ONBOARDING.md](https://github.com/tapaskar/archwhere/blob/main/docs/ONBOARDING.md).
+
+## Releasing
+
+Push a version tag; `.github/workflows/release.yml` publishes it.
+
+```bash
+npm version patch          # or minor / major — this also makes the tag
+git push --follow-tags origin main
+```
+
+The workflow uses npm **trusted publishing**: GitHub mints a short-lived identity token for that
+one workflow and npm checks it against the trusted publisher on the package. No token is stored —
+not in a repository secret, not in a `.npmrc`, not on anyone's machine. It refuses to publish if
+the tag and `package.json` disagree, and runs the suite and `archwhere check` first.
+
+One-time setup, on npmjs.com → the package → **Settings → Trusted publisher → GitHub Actions**:
+organization `tapaskar`, repository `archwhere`, workflow `release.yml`. The package has to exist
+already, which it does.
 
 ## License
 
