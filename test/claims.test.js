@@ -52,6 +52,23 @@ test("the builder can't also review the task", () => {
   assert.throws(() => C.claim(d, agent('b1'), { task: 'T-1', role: 'reviewer' }), /can't also review/);
 });
 
+test('a claim is held by the whole declared writer, not by the agent name alone', () => {
+  const d = tmp();
+  const holder = agent('b1', 'anthropic', 'claude-x');
+  const lookalike = { ...agent('b1', 'openai', 'gpt-x'), author: 'mallory' };
+  const { claim: c } = C.claim(d, holder, { task: 'T-1', role: 'builder' });
+  assert.throws(() => C.claim(d, lookalike, { task: 'T-1', role: 'builder' }), conflict);
+  assert.throws(() => C.renew(d, lookalike, { claim_id: c.claim_id }), e => e.code === 'not-holder');
+  assert.throws(() => C.release(d, lookalike, { claim_id: c.claim_id }), e => e.code === 'not-holder');
+  assert.strictEqual(C.renew(d, holder, { claim_id: c.claim_id }).claim.status, 'active');
+});
+
+test("the reviewer can't then claim to build the same task", () => {
+  const d = tmp();
+  C.claim(d, agent('r1', 'openai', 'gpt-x'), { task: 'T-1', role: 'reviewer' });
+  assert.throws(() => C.claim(d, agent('r1', 'openai', 'gpt-x'), { task: 'T-1', role: 'builder' }), /can't also build/);
+});
+
 test('a stale claim expires, can be taken over, and its old holder is fenced out', () => {
   const d = tmp();
   const t0 = Date.now();
@@ -198,6 +215,21 @@ test('a required commit must be the one reviewed', () => {
   assert.strictEqual(check(d, { task: 'T-1', commit: 'abcdef9' }).ok, false);
 });
 
+test('a skewed clock cannot make a review of the newest commit look stale, or a stale one look current', () => {
+  const d = reviewed(gpt(), 'approve', { commit: 'abcdef1' });
+  const es = R.load(d).entries;
+  const work = es.findIndex(e => e.type === 'work'), rev = es.findIndex(e => e.type === 'review');
+  // Merge order puts the review before the work it covers, as a slow clock on another clone would.
+  const swapped = es.slice(); [swapped[work], swapped[rev]] = [swapped[rev], swapped[work]];
+  assert.strictEqual(V.independent(swapped, { task: 'T-1' }).ok, true, 'same commit as the newest work');
+  assert.strictEqual(V.independent(swapped, { task: 'T-1', commit: 'abcdef1' }).ok, true);
+  // New work with another commit makes the review stale, even when the merge order hides it.
+  R.put(d, agent('b1'), { type: 'work', task: 'T-1', commit: 'abcdef2' });
+  const later = R.load(d).entries;
+  assert.strictEqual(V.independent(later, { task: 'T-1' }).ok, false);
+  assert.strictEqual(V.independent(later, { task: 'T-1', commit: 'abcdef2' }).ok, false, 'reviewed abcdef1, not abcdef2');
+});
+
 test('reviewing one entry compares with that entry\'s author', () => {
   const d = tmp();
   const spec = R.putSpec(d, agent('b1'), { name: 's', text: 'x' }).entry;
@@ -207,14 +239,30 @@ test('reviewing one entry compares with that entry\'s author', () => {
   assert.strictEqual(check(d, { target: spec.hash }).ok, true);
 });
 
-test('a human can review an agent, but not their own work, and the note warns it is a claim', () => {
-  const r = check(reviewed({ actor: 'human', author: 'dana' }));
-  assert.strictEqual(r.ok, true);
-  assert.match(r.note, /unverified unless an owner sign-off/);
+test('an unsigned human review does not count; a verified owner sign-off on it does', () => {
+  const unsigned = check(reviewed({ actor: 'human', author: 'dana' }));
+  assert.strictEqual(unsigned.ok, false);
+  assert.ok(unsigned.reviews[0].why.some(w => /no verified owner sign-off/.test(w)));
+  assert.match(unsigned.note, /counts only with a verified owner sign-off/);
+
+  const d = reviewed({ actor: 'human', author: 'dana' });
+  const hash = R.load(d).entries.filter(e => e.type === 'review')[0].hash;
+  const off = (over = {}) => [{ target: hash, decision: 'approve', status: 'verified', ...over }];
+  const run = signoffs => V.independent(R.load(d).entries, { task: 'T-1' }, { signoffs });
+  assert.strictEqual(run(off()).ok, true);
+  assert.strictEqual(run(off({ status: 'unknown-key' })).ok, false);
+  assert.strictEqual(run(off({ decision: 'reject' })).ok, false);
+  assert.strictEqual(run(off({ target: 'other' })).ok, false);
+  // An agent reviewer is unaffected.
+  assert.strictEqual(check(reviewed()).ok, true);
+});
+
+test('a human cannot review their own work, even with a sign-off', () => {
   const d = tmp();
   const own = R.put(d, { actor: 'human', author: 'dana' }, { type: 'decision', title: 'x' });
-  R.put(d, { actor: 'human', author: 'dana' }, { type: 'review', target: own.hash, verdict: 'approve' });
-  assert.strictEqual(check(d, { target: own.hash }).ok, false);
+  const rev = R.put(d, { actor: 'human', author: 'dana' }, { type: 'review', target: own.hash, verdict: 'approve' });
+  const signoffs = [{ target: rev.hash, decision: 'approve', status: 'verified' }];
+  assert.strictEqual(V.independent(R.load(d).entries, { target: own.hash }, { signoffs }).ok, false);
 });
 
 // Both found by Kiro reviewing #17 through the bridge, and reproduced before fixing.
